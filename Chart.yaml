@@ -1,0 +1,21 @@
+apiVersion: v2
+name: forgejo-runner
+description: Helm chart for deploying Forgejo Actions runners on Kubernetes
+type: application
+version: 0.0.1
+appVersion: "6.4.0"
+icon: https://code.forgejo.org/forgejo/forgejo/raw/branch/forgejo/assets/logo.svg
+home: https://forgejo.org/
+
+keywords:
+  - forgejo
+  - gitea
+  - actions
+  - runner
+  - ci
+  - cd
+sources:
+  - https://code.forgejo.org/forgejo/runner
+maintainers:
+  - name: 4GEO Team
+    email: kette@4geo.de

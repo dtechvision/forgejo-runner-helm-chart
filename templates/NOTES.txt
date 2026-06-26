@@ -1,0 +1,39 @@
+Forgejo Runner has been deployed.
+
+{{- if not .Values.forgejo.existingSecret }}
+
+IMPORTANT: You created the runner token secret via this chart.
+Please replace the placeholder token in the secret:
+
+  kubectl patch secret -n {{ .Release.Namespace }} {{ include "forgejo-runner.fullname" . }}-token \
+    --type='string' -p='{"stringData":{"token":"YOUR_OFFLINE_REGISTRATION_TOKEN"}}'
+
+Then restart the deployment to pick up the new token:
+
+  kubectl rollout restart deployment -n {{ .Release.Namespace }} {{ include "forgejo-runner.fullname" . }}
+
+{{- end }}
+
+1. Get the runner pods:
+
+   kubectl get pods -n {{ .Release.Namespace }} -l app.kubernetes.io/name={{ include "forgejo-runner.name" . }}
+
+2. View runner logs:
+
+   kubectl logs -n {{ .Release.Namespace }} -l app.kubernetes.io/name={{ include "forgejo-runner.name" . }} -c runner
+
+3. Check runner registration status in your Forgejo instance:
+
+   https://{{ .Values.forgejo.url }}/admin/actions/runners
+
+{{- if and .Values.persistence.enabled (eq (len .Values.persistence.accessModes) 1) (eq (index .Values.persistence.accessModes 0) "ReadWriteOnce") (gt (int .Values.deployment.replicaCount) 1) }}
+
+WARNING: ReadWriteOnce PVC with replicaCount > 1 will not work correctly.
+Switch to ReadWriteMany or use emptyDir (persistence.enabled=false) for multi-replica deployments.
+{{- end }}
+
+{{- if not .Values.kubernetesBackend.enabled }}
+
+NOTE: Docker-in-Docker is enabled. The dind container runs in privileged mode.
+Consider using the Kubernetes backend (kubernetesBackend.enabled=true) for improved security.
+{{- end }}

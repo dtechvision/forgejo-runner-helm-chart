@@ -1,0 +1,204 @@
+# Default values for forgejo-runner.
+#
+# WARNING: This chart is at version v0.0.1. It has not been widely tested or
+# verified in production environments. Use at your own risk and please report
+# any issues you encounter.
+#
+## @section Global
+## @param global.imageRegistry global image registry override
+## @param global.imagePullSecrets global image pull secrets override
+## @param global.storageClass global storage class override
+global:
+  imageRegistry: ""
+  imagePullSecrets: []
+  storageClass: ""
+
+## @section Image
+## @param image.registry image registry for the Forgejo runner
+## @param image.repository image repository for the Forgejo runner
+## @param image.tag image tag for the Forgejo runner (defaults to appVersion)
+## @param image.digest image digest. Allows to pin the given image tag.
+## @param image.pullPolicy image pull policy
+## @param image.fullOverride completely overrides the image registry, path/image, tag and digest
+image:
+  registry: code.forgejo.org
+  repository: forgejo/runner
+  tag: ""
+  digest: ""
+  pullPolicy: IfNotPresent
+  fullOverride: ""
+
+## @section Forgejo Connection
+## @param forgejo.url URL of the Forgejo instance (required)
+## @param forgejo.existingSecret name of an existing secret containing the runner token
+## @param forgejo.existingSecretKey key in the existing secret that holds the token
+forgejo:
+  url: ""
+  existingSecret: ""
+  existingSecretKey: "token"
+
+## @section Runner Configuration
+## @param runner.name runner name prefix; a unique suffix will be appended per pod
+## @param runner.labels list of labels to register the runner with (e.g. ["docker:docker://node:lts"])
+## @param runner.ephemeral whether the runner should be ephemeral (deleted after each job)
+## @param runner.capacity number of parallel tasks this runner can handle
+runner:
+  name: ""
+  labels: []
+  ephemeral: false
+  capacity: 1
+
+## @section Kubernetes Backend
+## @descriptionStart
+# When kubernetes backend is enabled, the runner will spawn workflow jobs as
+# separate Pods in the cluster instead of using Docker-in-Docker.
+# This avoids the need for privileged containers but requires a ServiceAccount
+# with appropriate RBAC permissions.
+## @descriptionEnd
+## @param kubernetesBackend.enabled enable Kubernetes container backend
+## @param kubernetesBackend.namespace namespace where job pods will be created
+## @param kubernetesBackend.configPath path to a kubeconfig file; leave empty for in-cluster config
+kubernetesBackend:
+  enabled: false
+  namespace: ""
+  configPath: ""
+
+## @section Docker in Docker (DinD)
+## @descriptionStart
+# Docker-in-Docker sidecar configuration. Only used when kubernetesBackend.enabled
+# is false. The DinD container requires privileged mode.
+## @descriptionEnd
+## @param dind.enabled enable Docker-in-Docker sidecar
+## @param dind.registry image registry for the DinD image
+## @param dind.repository image repository for the DinD image
+## @param dind.tag image tag for the DinD image
+## @param dind.digest image digest. Allows to pin the given image tag.
+## @param dind.pullPolicy image pull policy for the DinD image
+## @param dind.rootless use rootless DinD (requires special image tags)
+## @param dind.uid user ID for rootless DinD
+## @param dind.extraArgs extra arguments for the Docker daemon
+## @param dind.resources resources for the DinD container
+dind:
+  enabled: true
+  registry: docker.io
+  repository: docker
+  tag: 28.3.0-dind
+  digest: ""
+  pullPolicy: IfNotPresent
+  rootless: false
+  uid: ""
+  extraArgs: []
+  resources:
+    requests:
+      memory: 256Mi
+      cpu: 100m
+    limits:
+      memory: 4Gi
+      cpu: 2
+
+## @section Deployment
+## @param replicaCount number of runner pods to deploy
+## @param strategy.type deployment strategy type
+## @param strategy.rollingUpdate.maxSurge max surge for rolling updates
+## @param strategy.rollingUpdate.maxUnavailable max unavailable for rolling updates
+deployment:
+  replicaCount: 2
+  strategy:
+    type: Recreate
+    rollingUpdate:
+      maxSurge: 25%
+      maxUnavailable: 0
+  annotations: {}
+  labels: {}
+
+## @section Pod
+## @param podAnnotations annotations to add to the runner pods
+## @param podLabels labels to add to the runner pods
+## @param podSecurityContext security context for the pod
+## @param containerSecurityContext security context for the runner container
+## @param priorityClassName priority class name for the pods
+## @param schedulerName scheduler name for the pods
+## @param terminationGracePeriodSeconds termination grace period in seconds
+## @param extraVolumes extra volumes for the runner pods
+## @param extraVolumeMounts extra volume mounts for the runner container
+## @param extraEnv extra environment variables for the runner container
+## @param nodeSelector node selector for pod assignment
+## @param tolerations tolerations for pod assignment
+## @param affinity affinity for pod assignment
+## @param topologySpreadConstraints topology spread constraints for pod assignment
+## @param hostAliases inject entries into /etc/hosts
+pod:
+  annotations: {}
+  labels: {}
+  securityContext: {}
+  containerSecurityContext: {}
+  priorityClassName: ""
+  schedulerName: ""
+  terminationGracePeriodSeconds: 120
+  extraVolumes: []
+  extraVolumeMounts: []
+  extraEnv: []
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  topologySpreadConstraints: []
+  hostAliases: []
+
+## @section Runner Resources
+## @param resources resources for the runner container
+resources:
+  requests:
+    memory: 256Mi
+    cpu: 100m
+  limits:
+    memory: 4Gi
+    cpu: 2
+
+## @section Service Account
+## @descriptionStart
+# ServiceAccount configuration. Required when kubernetesBackend is enabled.
+## @descriptionEnd
+## @param serviceAccount.create create a ServiceAccount
+## @param serviceAccount.name name of the ServiceAccount to use
+## @param serviceAccount.annotations annotations for the ServiceAccount
+## @param serviceAccount.automountServiceAccountToken whether to automount the API token
+serviceAccount:
+  create: false
+  name: ""
+  annotations: {}
+  automountServiceAccountToken: true
+
+## @section RBAC
+## @descriptionStart
+# RBAC configuration. Required when kubernetesBackend is enabled.
+## @descriptionEnd
+## @param rbac.create create RBAC Role and RoleBinding
+rbac:
+  create: false
+
+## @section Persistence
+## @descriptionStart
+# Persistence configuration for runner state (e.g. .runner file, caches).
+# If disabled, an emptyDir is used and state is lost on pod restart.
+## @descriptionEnd
+## @param persistence.enabled enable persistent storage for runner data
+## @param persistence.storageClass storage class for the PVC
+## @param persistence.size size of the PVC
+## @param persistence.accessModes access modes for the PVC
+## @param persistence.annotations annotations for the PVC
+persistence:
+  enabled: false
+  storageClass: ""
+  size: 1Gi
+  accessModes:
+    - ReadWriteOnce
+  annotations: {}
+
+## @section Runner Config Overrides
+## @descriptionStart
+# Raw YAML overrides for the runner configuration file. These values are merged
+# into the generated config.yml. See:
+# https://code.forgejo.org/forgejo/runner/src/branch/main/internal/pkg/config/config.example.yaml
+## @descriptionEnd
+## @param configOverrides raw YAML config overrides for the runner
+customConfig: {}

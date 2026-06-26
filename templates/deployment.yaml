@@ -1,0 +1,243 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "forgejo-runner.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "forgejo-runner.labels" . | nindent 4 }}
+    {{- with .Values.deployment.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+  {{- with .Values.deployment.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  replicas: {{ .Values.deployment.replicaCount }}
+  {{- if ne .Values.deployment.strategy.type "Recreate" }}
+  strategy:
+    type: {{ .Values.deployment.strategy.type }}
+    rollingUpdate:
+      maxSurge: {{ .Values.deployment.strategy.rollingUpdate.maxSurge }}
+      maxUnavailable: {{ .Values.deployment.strategy.rollingUpdate.maxUnavailable }}
+  {{- else }}
+  strategy:
+    type: Recreate
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "forgejo-runner.selectorLabels" . | nindent 6 }}
+      {{- with .Values.pod.labels }}
+      {{- toYaml . | nindent 6 }}
+      {{- end }}
+  template:
+    metadata:
+      labels:
+        {{- include "forgejo-runner.labels" . | nindent 8 }}
+        {{- with .Values.pod.labels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        {{- with .Values.pod.annotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      {{- if .Values.serviceAccount.create }}
+      serviceAccountName: {{ include "forgejo-runner.serviceAccountName" . }}
+      {{- else if .Values.serviceAccount.name }}
+      serviceAccountName: {{ .Values.serviceAccount.name }}
+      {{- end }}
+      automountServiceAccountToken: {{ .Values.serviceAccount.automountServiceAccountToken }}
+      {{- if .Values.schedulerName }}
+      schedulerName: {{ .Values.schedulerName | quote }}
+      {{- end }}
+      {{- if .Values.priorityClassName }}
+      priorityClassName: {{ .Values.priorityClassName | quote }}
+      {{- end }}
+      {{- if .Values.pod.hostAliases }}
+      hostAliases:
+        {{- toYaml .Values.pod.hostAliases | nindent 8 }}
+      {{- end }}
+      {{- if .Values.pod.securityContext }}
+      securityContext:
+        {{- toYaml .Values.pod.securityContext | nindent 8 }}
+      {{- end }}
+      {{- include "forgejo-runner.imagePullSecrets" . | nindent 6 }}
+      terminationGracePeriodSeconds: {{ .Values.pod.terminationGracePeriodSeconds }}
+      initContainers:
+        - name: register
+          image: "{{ include "forgejo-runner.image" . }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              set -e
+              # Only register if not already registered (state file exists)
+              if [ ! -f /data/.runner ]; then
+                echo "Registering runner..."
+                forgejo-runner register --no-interactive \
+                  --token "$(FORGEJO_RUNNER_TOKEN)" \
+                  --name "$(RUNNER_NAME)" \
+                  --instance "$(FORGEJO_URL)" \
+                  {{- range .Values.runner.labels }}
+                  --label {{ . | quote }} \
+                  {{- end }}
+                  {{- if .Values.runner.ephemeral }}
+                  --ephemeral \
+                  {{- end }}
+                  {{- if .Values.kubernetesBackend.enabled }}
+                  --docker-network "host"
+                  {{- end }}
+              else
+                echo "Runner already registered, skipping registration."
+              fi
+              # Copy provided config into place
+              cp /config/config.yml /data/config.yml
+          env:
+            - name: FORGEJO_RUNNER_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "forgejo-runner.secretName" . }}
+                  key: {{ .Values.forgejo.existingSecretKey | default "token" }}
+            - name: RUNNER_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: FORGEJO_URL
+              value: {{ .Values.forgejo.url | quote }}
+            - name: CONFIG_FILE
+              value: /data/config.yml
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: config
+              mountPath: /config
+              readOnly: true
+          {{- with .Values.pod.containerSecurityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+      containers:
+        - name: runner
+          image: "{{ include "forgejo-runner.image" . }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              {{- if not .Values.kubernetesBackend.enabled }}
+              # Wait for Docker daemon to be ready
+              until nc -z localhost 2376 </dev/null 2>/dev/null; do
+                echo "Waiting for Docker daemon..."
+                sleep 5
+              done
+              echo "Docker daemon is ready."
+              {{- end }}
+              echo "Starting Forgejo runner daemon..."
+              exec forgejo-runner --config /data/config.yml daemon
+          env:
+            - name: CONFIG_FILE
+              value: /data/config.yml
+            {{- if not .Values.kubernetesBackend.enabled }}
+            - name: DOCKER_HOST
+              value: tcp://localhost:2376
+            - name: DOCKER_CERT_PATH
+              value: /certs/client
+            - name: DOCKER_TLS_VERIFY
+              value: "1"
+            {{- end }}
+            {{- with .Values.pod.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: config
+              mountPath: /config
+              readOnly: true
+            {{- if not .Values.kubernetesBackend.enabled }}
+            - name: docker-certs
+              mountPath: /certs
+            {{- end }}
+            - name: tmp
+              mountPath: /tmp
+            {{- with .Values.pod.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          {{- with .Values.pod.containerSecurityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+        {{- if not .Values.kubernetesBackend.enabled }}
+        - name: dind
+          image: "{{ include "forgejo-runner.dind.image" . }}"
+          imagePullPolicy: {{ .Values.dind.pullPolicy }}
+          {{- if .Values.dind.rootless }}
+          command: ["dockerd-rootless.sh"]
+          {{- end }}
+          {{- with .Values.dind.extraArgs }}
+          args:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          env:
+            - name: DOCKER_TLS_CERTDIR
+              value: /certs
+            {{- if .Values.dind.rootless }}
+            - name: DOCKERD_ROOTLESS_ROOTLESSKIT_FLAGS
+              value: ""
+            {{- end }}
+          securityContext:
+            privileged: true
+          volumeMounts:
+            - name: docker-certs
+              mountPath: /certs
+            {{- if .Values.dind.rootless }}
+            - name: docker-sock
+              mountPath: /run/user/{{ .Values.dind.uid | default 1000 }}
+            {{- else }}
+            - name: docker-sock
+              mountPath: /var/run
+            {{- end }}
+          resources:
+            {{- toYaml .Values.dind.resources | nindent 12 }}
+        {{- end }}
+      volumes:
+        - name: config
+          configMap:
+            name: {{ include "forgejo-runner.fullname" . }}-config
+        - name: data
+          {{- if .Values.persistence.enabled }}
+          persistentVolumeClaim:
+            claimName: {{ include "forgejo-runner.fullname" . }}-data
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+        {{- if not .Values.kubernetesBackend.enabled }}
+        - name: docker-certs
+          emptyDir: {}
+        - name: docker-sock
+          emptyDir: {}
+        {{- end }}
+        - name: tmp
+          emptyDir: {}
+        {{- with .Values.pod.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- with .Values.pod.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.pod.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.pod.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.pod.topologySpreadConstraints }}
+      topologySpreadConstraints:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
